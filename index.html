@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>图像噪声与去噪处理</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.0/p5.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      padding: 20px;
+      text-align: center;
+    }
+    .canvas-container {
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    canvas {
+      border: 1px solid #ccc;
+      margin-top: 20px;
+    }
+    .section {
+      margin: 20px 0;
+    }
+    select,
+    input[type="number"] {
+      margin: 10px;
+    }
+    .btn {
+      margin-top: 20px;
+      padding: 10px 20px;
+      background-color: #4CAF50;
+      color: white;
+      border: none;
+      cursor: pointer;
+    }
+    .param-group {
+      display: none;
+    }
+    #metrics {
+      font-weight: bold;
+      margin-top: 15px;
+    }
+    small {
+      color: gray;
+    }
+  </style>
+</head>
+<body>
+  <h1>图像噪声与去噪处理</h1>
+
+  <!-- 上传与噪声 -->
+  <div class="section">
+    <label for="imageUpload">上传一张图片:</label>
+    <input type="file" id="imageUpload" accept="image/*" />
+  </div>
+
+  <div class="section">
+    <label for="noiseType">选择噪声类型:</label>
+    <select id="noiseType">
+      <option value="gaussian">高斯噪声</option>
+      <option value="saltPepper">椒盐噪声</option>
+      <option value="poisson">泊松噪声</option>
+    </select>
+  </div>
+
+  <!-- 噪声参数组 -->
+  <div id="gaussianNoiseParams" class="param-group">
+    <label>标准差 σ：</label>
+    <input type="number" id="gaussianNoiseSigma" min="1" max="50" value="10" />
+  </div>
+
+  <div id="saltPepperNoiseParams" class="param-group">
+    <label>噪声比例 (%)：</label>
+    <input type="number" id="saltPepperRatio" min="1" max="100" value="10" />
+  </div>
+
+  <div id="poissonNoiseParams" class="param-group">
+    <label>λ 参数：</label>
+    <input type="number" id="poissonLambda" min="1" max="20" value="5" />
+  </div>
+
+  <div class="section">
+    <button class="btn" id="addNoiseButton">添加噪声</button>
+  </div>
+
+  <hr />
+
+  <!-- 去噪 -->
+  <div class="section">
+    <label for="denoiseMethod">选择去噪算法:</label>
+    <select id="denoiseMethod">
+      <option value="mean">均值滤波</option>
+      <option value="median">中值滤波</option>
+      <option value="gaussian">高斯滤波</option>
+    </select>
+  </div>
+
+  <div id="meanParams" class="param-group">
+    <label>窗口大小：</label>
+    <input type="number" id="meanKernel" min="3" max="9" step="2" value="3" />
+  </div>
+
+  <div id="medianParams" class="param-group">
+    <label>窗口大小：</label>
+    <input type="number" id="medianKernel" min="3" max="5" step="2" value="3" />
+    <br /><small>提示：中值滤波计算较慢，窗口 ≤ 5 可提升性能</small>
+  </div>
+
+  <div id="gaussianParams" class="param-group">
+    <label>窗口大小：</label>
+    <input type="number" id="gaussianKernel" min="3" max="9" step="2" value="3" />
+    <label>标准差 σ：</label>
+    <input type="number" id="gaussianSigma" min="0.1" max="5" step="0.1" value="1.0" />
+  </div>
+
+  <div class="section">
+    <button class="btn" id="denoiseButton">去噪</button>
+  </div>
+
+  <div id="metrics"></div>
+
+  <div class="canvas-container">
+    <div>
+      <h3>原图</h3>
+      <canvas id="originalCanvas" width="300" height="300"></canvas>
+    </div>
+    <div>
+      <h3>噪声图</h3>
+      <canvas id="noiseCanvas" width="300" height="300"></canvas>
+    </div>
+    <div>
+      <h3>去噪后图像</h3>
+      <canvas id="denoisedCanvas" width="300" height="300"></canvas>
+    </div>
+  </div>
+
+  <script>
+    let img, noiseImage, denoisedImage;
+    let originalCanvas, noiseCanvas, denoisedCanvas;
+    let originalCtx, noiseCtx, denoisedCtx;
+
+    function setup() {
+      noCanvas(); // 防止出现额外的空画布
+      originalCanvas = select("#originalCanvas").elt;
+      noiseCanvas = select("#noiseCanvas").elt;
+      denoisedCanvas = select("#denoisedCanvas").elt;
+      originalCtx = originalCanvas.getContext("2d");
+      noiseCtx = noiseCanvas.getContext("2d");
+      denoisedCtx = denoisedCanvas.getContext("2d");
+    }
+
+    /* ===== 参数区联动 ===== */
+    document.getElementById("noiseType").addEventListener("change", function () {
+      document.querySelectorAll(".param-group").forEach(div => div.style.display = "none");
+      const type = this.value;
+      if (type === "gaussian") document.getElementById("gaussianNoiseParams").style.display = "block";
+      else if (type === "saltPepper") document.getElementById("saltPepperNoiseParams").style.display = "block";
+      else if (type === "poisson") document.getElementById("poissonNoiseParams").style.display = "block";
+    });
+    document.getElementById("gaussianNoiseParams").style.display = "block";
+
+    document.getElementById("denoiseMethod").addEventListener("change", function () {
+      document.querySelectorAll(".param-group").forEach(div => {
+        if (div.id.endsWith("Params")) div.style.display = "none";
+      });
+      const m = this.value;
+      if (m === "mean") document.getElementById("meanParams").style.display = "block";
+      else if (m === "median") document.getElementById("medianParams").style.display = "block";
+      else if (m === "gaussian") document.getElementById("gaussianParams").style.display = "block";
+    });
+    document.getElementById("meanParams").style.display = "block";
+
+    /* ===== 上传图像 ===== */
+    document.getElementById("imageUpload").addEventListener("change", e => {
+      const file = e.target.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = ev => {
+          img = loadImage(ev.target.result, () => {
+            image(img, 0, 0, originalCanvas.width, originalCanvas.height);
+            originalCtx.drawImage(img.canvas, 0, 0, originalCanvas.width, originalCanvas.height);
+          });
+        };
+        reader.readAsDataURL(file);
+      }
+    });
+
+    /* ===== 添加噪声 ===== */
+    document.getElementById("addNoiseButton").addEventListener("click", () => {
+      if (!img) return;
+      const type = document.getElementById("noiseType").value;
+      noiseImage = createImage(img.width, img.height);
+      noiseImage.copy(img, 0, 0, img.width, img.height, 0, 0, img.width, img.height);
+
+      if (type === "gaussian") {
+        const sigma = parseFloat(document.getElementById("gaussianNoiseSigma").value);
+        addGaussianNoise(noiseImage, sigma);
+      } else if (type === "saltPepper") {
+        const ratio = parseFloat(document.getElementById("saltPepperRatio").value);
+        addSaltPepperNoise(noiseImage, ratio);
+      } else if (type === "poisson") {
+        const lambda = parseFloat(document.getElementById("poissonLambda").value);
+        addPoissonNoise(noiseImage, lambda);
+      }
+
+      noiseCtx.clearRect(0, 0, noiseCanvas.width, noiseCanvas.height);
+      noiseCtx.drawImage(noiseImage.canvas, 0, 0, noiseCanvas.width, noiseCanvas.height);
+    });
+
+    /* ===== 噪声函数 ===== */
+    function addGaussianNoise(image, sigma) {
+      image.loadPixels();
+      for (let i = 0; i < image.pixels.length; i += 4) {
+        image.pixels[i] += randomGaussian(0, sigma);
+        image.pixels[i + 1] += randomGaussian(0, sigma);
+        image.pixels[i + 2] += randomGaussian(0, sigma);
+      }
+      image.updatePixels();
+    }
+
+    function addSaltPepperNoise(image, ratio) {
+      image.loadPixels();
+      for (let i = 0; i < image.pixels.length; i += 4) {
+        let r = random(1);
+        if (r < ratio / 200) {
+          image.pixels[i] = image.pixels[i + 1] = image.pixels[i + 2] = 0;
+        } else if (r > 1 - ratio / 200) {
+          image.pixels[i] = image.pixels[i + 1] = image.pixels[i + 2] = 255;
+        }
+      }
+      image.updatePixels();
+    }
+
+    function addPoissonNoise(image, lambda) {
+      image.loadPixels();
+      for (let i = 0; i < image.pixels.length; i += 4) {
+        let n = poissonNoise(lambda);
+        image.pixels[i] += n;
+        image.pixels[i + 1] += n;
+        image.pixels[i + 2] += n;
+      }
+      image.updatePixels();
+    }
+
+    function poissonNoise(lambda) {
+      let L = Math.exp(-lambda), p = 1, k = 0;
+      do { k++; p *= random(); } while (p > L);
+      return k - 1;
+    }
+
+    /* ===== 去噪与性能指标 ===== */
+    document.getElementById("denoiseButton").addEventListener("click", () => {
+      if (!noiseImage) return;
+      const method = document.getElementById("denoiseMethod").value;
+      denoisedImage = createImage(noiseImage.width, noiseImage.height);
+      denoisedImage.copy(noiseImage, 0, 0, noiseImage.width, noiseImage.height, 0, 0, noiseImage.width, noiseImage.height);
+
+      // 自动降采样（提升性能）
+      const scale = (denoisedImage.width > 200 || denoisedImage.height > 200) ? 0.5 : 1;
+      let workingImg = denoisedImage;
+      if (scale < 1) {
+        let small = createImage(denoisedImage.width * scale, denoisedImage.height * scale);
+        small.copy(denoisedImage, 0, 0, denoisedImage.width, denoisedImage.height, 0, 0, small.width, small.height);
+        workingImg = small;
+      }
+
+      if (method === "mean") {
+        const size = parseInt(document.getElementById("meanKernel").value);
+        applyMeanFilter(workingImg, size);
+      } else if (method === "median") {
+        const size = parseInt(document.getElementById("medianKernel").value);
+        applyMedianFilter(workingImg, size);
+      } else if (method === "gaussian") {
+        const size = parseInt(document.getElementById("gaussianKernel").value);
+        const sigma = parseFloat(document.getElementById("gaussianSigma").value);
+        applyGaussianFilter(workingImg, size, sigma);
+      }
+
+      if (scale < 1) {
+        denoisedImage.copy(workingImg, 0, 0, workingImg.width, workingImg.height, 0, 0, denoisedImage.width, denoisedImage.height);
+      }
+
+      denoisedCtx.clearRect(0, 0, denoisedCanvas.width, denoisedCanvas.height);
+      denoisedCtx.drawImage(denoisedImage.canvas, 0, 0, denoisedCanvas.width, denoisedCanvas.height);
+
+      const { mse, psnr } = computeMetrics(originalCanvas, denoisedCanvas);
+      document.getElementById("metrics").innerHTML = `MSE: ${mse.toFixed(2)}，PSNR: ${psnr.toFixed(2)} dB`;
+    });
+
+    /* ===== 三种滤波 ===== */
+    function applyMeanFilter(image, ksize) {
+      const r = Math.floor(ksize / 2);
+      image.loadPixels();
+      const copy = image.pixels.slice();
+      const w = image.width, h = image.height;
+      for (let y = r; y < h - r; y++) {
+        for (let x = r; x < w - r; x++) {
+          let sumR = 0, sumG = 0, sumB = 0, count = 0;
+          for (let j = -r; j <= r; j++) {
+            for (let i = -r; i <= r; i++) {
+              let idx = 4 * ((y + j) * w + (x + i));
+              sumR += copy[idx]; sumG += copy[idx + 1]; sumB += copy[idx + 2]; count++;
+            }
+          }
+          let idx = 4 * (y * w + x);
+          image.pixels[idx] = sumR / count;
+          image.pixels[idx + 1] = sumG / count;
+          image.pixels[idx + 2] = sumB / count;
+        }
+      }
+      image.updatePixels();
+    }
+
+    function applyMedianFilter(image, ksize) {
+      const r = Math.floor(ksize / 2);
+      image.loadPixels();
+      const copy = image.pixels.slice();
+      const w = image.width, h = image.height;
+      for (let y = r; y < h - r; y++) {
+        for (let x = r; x < w - r; x++) {
+          let R = [], G = [], B = [];
+          for (let j = -r; j <= r; j++) {
+            for (let i = -r; i <= r; i++) {
+              let idx = 4 * ((y + j) * w + (x + i));
+              R.push(copy[idx]); G.push(copy[idx + 1]); B.push(copy[idx + 2]);
+            }
+          }
+          R.sort((a, b) => a - b); G.sort((a, b) => a - b); B.sort((a, b) => a - b);
+          let idx = 4 * (y * w + x), mid = Math.floor(R.length / 2);
+          image.pixels[idx] = R[mid]; image.pixels[idx + 1] = G[mid]; image.pixels[idx + 2] = B[mid];
+        }
+      }
+      image.updatePixels();
+    }
+
+    function applyGaussianFilter(image, ksize, sigma) {
+      const r = Math.floor(ksize / 2);
+      const kernel = [];
+      let sum = 0;
+      for (let y = -r; y <= r; y++) {
+        let row = [];
+        for (let x = -r; x <= r; x++) {
+          let w = Math.exp(-(x * x + y * y) / (2 * sigma * sigma));
+          row.push(w);
+          sum += w;
+        }
+        kernel.push(row);
+      }
+      for (let y = 0; y < ksize; y++) for (let x = 0; x < ksize; x++) kernel[y][x] /= sum;
+
+      image.loadPixels();
+      const copy = image.pixels.slice();
+      const w = image.width, h = image.height;
+      for (let y = r; y < h - r; y++) {
+        for (let x = r; x < w - r; x++) {
+          let sumR = 0, sumG = 0, sumB = 0;
+          for (let j = -r; j <= r; j++) {
+            for (let i = -r; i <= r; i++) {
+              let idx = 4 * ((y + j) * w + (x + i));
+              let weight = kernel[j + r][i + r];
+              sumR += copy[idx] * weight;
+              sumG += copy[idx + 1] * weight;
+              sumB += copy[idx + 2] * weight;
+            }
+          }
+          let idx = 4 * (y * w + x);
+          image.pixels[idx] = sumR;
+          image.pixels[idx + 1] = sumG;
+          image.pixels[idx + 2] = sumB;
+        }
+      }
+      image.updatePixels();
+    }
+
+    /* ===== MSE & PSNR ===== */
+    function computeMetrics(canvas1, canvas2) {
+      const ctx1 = canvas1.getContext("2d");
+      const ctx2 = canvas2.getContext("2d");
+      const data1 = ctx1.getImageData(0, 0, canvas1.width, canvas1.height).data;
+      const data2 = ctx2.getImageData(0, 0, canvas2.width, canvas2.height).data;
+      let mse = 0;
+      const n = data1.length / 4;
+      for (let i = 0; i < data1.length; i += 4) {
+        let dr = data1[i] - data2[i];
+        let dg = data1[i + 1] - data2[i + 1];
+        let db = data1[i + 2] - data2[i + 2];
+        mse += (dr * dr + dg * dg + db * db) / 3;
+      }
+      mse /= n;
+      const psnr = 10 * Math.log10(255 * 255 / mse);
+      return { mse, psnr };
+    }
+
+    function preload() { setup(); }
+  </script>
+</body>
+</html>
